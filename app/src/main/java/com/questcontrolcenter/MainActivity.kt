@@ -262,109 +262,147 @@ class MainActivity : Activity() {
         body.addView(button("Open Android app settings") { openSettings() })
     }
 
+
     private fun miscPage() {
         body.addView(text("Miscellaneous", 23f, Color.WHITE, true))
-        section("Authorized system-control bridge")
-        val bridgeReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
-        val hasPermission = try { bridgeReady && Shizuku.checkSelfPermission() == PERMISSION_GRANTED } catch (_: Exception) { false }
-        card("Bridge status", when {
-            !bridgeReady -> "Shizuku is not running. Install and start Shizuku first."
-            hasPermission -> "Connected and authorized. ADB-level commands are available where Quest OS permits them."
-            else -> "Shizuku is running, but Quest Control Center has not been granted permission."
+        section("Wireless ADB")
+        card("Pair this Quest", "Enable Developer Mode and Wireless Debugging on the headset. Choose Pair device with pairing code, then enter the pairing port and six-digit code below. This connects locally without Shizuku or a second device.")
+        body.addView(button("Open Developer options") {
+            try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) }
+            catch (_: Exception) { openSettings() }
         })
-        body.addView(button("Open Shizuku") {
-            val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
-            if (launch != null) startActivity(launch)
-            else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/")))
-        })
-        body.addView(button(if (hasPermission) "Permission granted" else "Authorize Quest Control Center") {
-            try {
-                if (!Shizuku.pingBinder()) {
-                    Toast.makeText(this, "Start Shizuku first, then return here", Toast.LENGTH_LONG).show()
-                } else if (Shizuku.checkSelfPermission() == PERMISSION_GRANTED) {
-                    Toast.makeText(this, "Already authorized", Toast.LENGTH_SHORT).show()
-                } else {
-                    Shizuku.requestPermission(shizukuPermissionCode)
-                }
-            } catch (e: Exception) {
-                Toast.makeText(this, "Shizuku is not ready: " + (e.message ?: "unknown error"), Toast.LENGTH_LONG).show()
+        val pairPort = EditText(this).apply { hint = "Pairing port"; inputType = 2; setTextColor(Color.WHITE) }
+        val pairCode = EditText(this).apply { hint = "Six-digit pairing code"; inputType = 2; setTextColor(Color.WHITE) }
+        val connectPort = EditText(this).apply { hint = "Wireless Debugging connection port"; inputType = 2; setTextColor(Color.WHITE) }
+        body.addView(pairPort)
+        body.addView(pairCode)
+        body.addView(connectPort)
+        body.addView(button("Pair with this Quest") {
+            val port = pairPort.text.toString().toIntOrNull()
+            val code = pairCode.text.toString().trim()
+            if (port == null || port !in 1..65535 || !code.matches(Regex("[0-9]{6}"))) {
+                Toast.makeText(this, "Enter the pairing port and six-digit code", Toast.LENGTH_LONG).show()
+            } else {
+                Thread {
+                    val result = try {
+                        getLocalAdb().pair("127.0.0.1", port, code).toString()
+                    } catch (e: Exception) {
+                        "Pairing failed: " + (e.message ?: e.javaClass.simpleName)
+                    }
+                    runOnUiThread { card("Pairing result", result) }
+                }.start()
             }
         })
-        body.addView(button("Test system-control connection") {
-            runShellCommand("getprop ro.build.version.release; settings get system peak_refresh_rate; settings get system min_refresh_rate") { output ->
-                card("ADB test result", output)
+        body.addView(button("Connect") {
+            val port = connectPort.text.toString().toIntOrNull()
+            if (port == null || port !in 1..65535) {
+                Toast.makeText(this, "Enter the connection port shown on the Wireless Debugging screen", Toast.LENGTH_LONG).show()
+            } else {
+                Thread {
+                    val result = try {
+                        wirelessConnected = getLocalAdb().connect("127.0.0.1", port)
+                        if (wirelessConnected) "Connected to this Quest over Wireless ADB."
+                        else "Connection was not accepted. Check the port and pairing."
+                    } catch (e: Exception) {
+                        wirelessConnected = false
+                        "Connection failed: " + (e.message ?: e.javaClass.simpleName)
+                    }
+                    runOnUiThread { card("Connection status", result) }
+                }.start()
             }
         })
-        section("System-wide refresh rate")
-        card("Important", "These options use Android system settings through the authorized bridge. Quest firmware may ignore or override them. The app reads the values back and shows the actual command result; it cannot promise every game will honor them.")
+        body.addView(button("Test connection") { runWirelessCommand("getprop ro.product.model", "ADB test") })
+        section("Supported display controls")
+        card("Refresh rate", "These commands use the paired ADB shell. Quest firmware may ignore or reset system preferences.")
         listOf(72, 80, 90, 120).forEach { hz ->
             body.addView(button("Set system refresh preference to " + hz + " Hz") {
-                runShellCommand("settings put system peak_refresh_rate " + hz + "; settings put system min_refresh_rate " + hz + "; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)") { output ->
-                    card("Refresh-rate command result", output)
-                }
+                runWirelessCommand("settings put system peak_refresh_rate " + hz + "; settings put system min_refresh_rate " + hz + "; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)", "Refresh-rate result")
             })
         }
-        body.addView(button("Restore Android refresh preferences") {
-            runShellCommand("settings delete system peak_refresh_rate; settings delete system min_refresh_rate; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)") { output ->
-                card("Restore result", output)
-            }
+        body.addView(button("Restore refresh preferences") {
+            runWirelessCommand("settings delete system peak_refresh_rate; settings delete system min_refresh_rate; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)", "Restore result")
         })
-        section("System and permissions")
+        section("Android settings")
         body.addView(button("Open Android settings") { openSettings() })
         body.addView(button("Open app settings / permissions") {
             startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).setData(android.net.Uri.parse("package:" + packageName)))
         })
-        body.addView(button("Open battery optimization settings") {
-            try { startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-            catch (_: Exception) { openSettings() }
-        })
-        card("File access", "Files and folders are governed by Android's storage permissions and system file picker. This version does not silently access private data belonging to other apps.")
         body.addView(button("Open system file picker") {
-            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
-            }
+            val i = Intent(Intent.ACTION_OPEN_DOCUMENT).apply { addCategory(Intent.CATEGORY_OPENABLE); type = "*/*" }
             startActivityForResult(i, 41)
         })
-        section("App maintenance")
-        body.addView(button("Reset Quest Control Center preferences") {
-            prefs.edit().clear().apply()
-            Toast.makeText(this, "App preferences reset", Toast.LENGTH_SHORT).show()
-        })
-        card("Firmware limits", "The bridge uses Shizuku's ADB identity, not root. CPU/GPU clocks, FFR, Quest compositor resolution, kiosk enforcement, and some recording controls may remain blocked by Horizon OS. Unsupported commands will be reported instead of being shown as successful.")
-        section("About")
-        card("Quest Control Center", "Quest 3S / Quest 3 utility interface. Local settings and profiles are stored on this headset.")
+        card("About", "Quest Control Center with local Wireless ADB pairing. Shizuku is not required.")
     }
 
-    private fun runShellCommand(command: String, onResult: (String) -> Unit) {
-        val ready = try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PERMISSION_GRANTED } catch (_: Exception) { false }
-        if (!ready) {
-            Toast.makeText(this, "Start Shizuku and authorize Quest Control Center first", Toast.LENGTH_LONG).show()
+    private fun getLocalAdb(): LocalAdb {
+        if (wirelessAdb == null) wirelessAdb = LocalAdb(this)
+        return wirelessAdb!!
+    }
+
+    private fun runWirelessCommand(command: String, title: String) {
+        if (!wirelessConnected) {
+            Toast.makeText(this, "Pair and connect first", Toast.LENGTH_LONG).show()
             return
         }
         Thread {
             val result = try {
-                val method = Shizuku::class.java.getDeclaredMethod(
-                    "newProcess",
-                    Array<String>::class.java,
-                    Array<String>::class.java,
-                    String::class.java
-                )
-                method.isAccessible = true
-                val process = method.invoke(
-                    null,
-                    arrayOf("/system/bin/sh", "-c", command),
-                    null,
-                    null
-                ) as java.lang.Process
-                val stdout = process.inputStream.bufferedReader().use { it.readText() }
-                val stderr = process.errorStream.bufferedReader().use { it.readText() }
-                val exit = process.waitFor()
-                "Exit code: " + exit + "\n" + stdout + if (stderr.isNotBlank()) "\nError: " + stderr else ""
+                val stream = getLocalAdb().openStream("shell:" + command)
+                try { stream.openInputStream().bufferedReader().use { it.readText() } }
+                finally { try { stream.close() } catch (_: Exception) {} }
             } catch (e: Exception) {
+                wirelessConnected = false
                 "Command failed: " + (e.message ?: e.javaClass.simpleName)
             }
-            runOnUiThread { onResult(result.ifBlank { "Command completed with no output." }) }
+            runOnUiThread { card(title, result.ifBlank { "No output returned." }) }
         }.start()
+    }
+
+    private class LocalAdb(context: Context) : AbsAdbConnectionManager() {
+        private val key: PrivateKey
+        private val cert: Certificate
+        init {
+            setApi(android.os.Build.VERSION.SDK_INT)
+            if (Security.getProvider("Conscrypt") == null) Security.insertProviderAt(Conscrypt.newProvider(), 1)
+            val prefs = context.getSharedPreferences("local_adb_keys", Context.MODE_PRIVATE)
+            val savedKey = prefs.getString("key", null)
+            val savedCert = prefs.getString("cert", null)
+            if (savedKey != null && savedCert != null) {
+                key = KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(Base64.decode(savedKey, Base64.DEFAULT)))
+                cert = CertificateFactory.getInstance("X.509").generateCertificate(ByteArrayInputStream(Base64.decode(savedCert, Base64.DEFAULT)))
+            } else {
+                val generator = KeyPairGenerator.getInstance("RSA")
+                generator.initialize(2048, SecureRandom())
+                val pair = generator.generateKeyPair()
+                key = pair.private
+                val publicKey = pair.public
+                val algorithm = "SHA512withRSA"
+                val start = Date()
+                val end = Date(System.currentTimeMillis() + 31536000000L)
+                val name = X500Name("CN=Quest Control Center")
+                val extensions = CertificateExtensions()
+                extensions.set("SubjectKeyIdentifier", SubjectKeyIdentifierExtension(KeyIdentifier(publicKey).identifier))
+                extensions.set("PrivateKeyUsage", PrivateKeyUsageExtension(start, end))
+                val info = X509CertInfo()
+                info.set("version", CertificateVersion(2))
+                info.set("serialNumber", CertificateSerialNumber(kotlin.random.Random.nextInt(1, Int.MAX_VALUE)))
+                info.set("algorithmID", CertificateAlgorithmId(AlgorithmId.get(algorithm)))
+                info.set("subject", CertificateSubjectName(name))
+                info.set("key", CertificateX509Key(publicKey))
+                info.set("validity", CertificateValidity(start, end))
+                info.set("issuer", CertificateIssuerName(name))
+                info.set("extensions", extensions)
+                val x509 = X509CertImpl(info)
+                x509.sign(key, algorithm)
+                cert = x509
+                prefs.edit()
+                    .putString("key", Base64.encodeToString(key.encoded, Base64.NO_WRAP))
+                    .putString("cert", Base64.encodeToString(cert.encoded, Base64.NO_WRAP))
+                    .apply()
+            }
+        }
+        override fun getPrivateKey(): PrivateKey = key
+        override fun getCertificate(): Certificate = cert
+        override fun getDeviceName(): String = "QuestControlCenter"
     }
 
     private fun openSettings() {
