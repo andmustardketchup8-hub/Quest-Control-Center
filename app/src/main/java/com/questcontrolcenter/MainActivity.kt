@@ -343,7 +343,19 @@ class MainActivity : Activity() {
         }
         Thread {
             val result = try {
-                val process = Shizuku.newProcess(arrayOf("/system/bin/sh", "-c", command), null, null)
+                val method = Shizuku::class.java.getDeclaredMethod(
+                    "newProcess",
+                    Array<String>::class.java,
+                    Array<String>::class.java,
+                    String::class.java
+                )
+                method.isAccessible = true
+                val process = method.invoke(
+                    null,
+                    arrayOf("/system/bin/sh", "-c", command),
+                    null,
+                    null
+                ) as java.lang.Process
                 val stdout = process.inputStream.bufferedReader().use { it.readText() }
                 val stderr = process.errorStream.bufferedReader().use { it.readText() }
                 val exit = process.waitFor()
