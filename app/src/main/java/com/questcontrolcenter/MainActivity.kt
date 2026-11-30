@@ -16,6 +16,8 @@ import android.view.View
 import android.widget.*
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("qcc_profiles", Context.MODE_PRIVATE) }
@@ -28,6 +30,15 @@ class MainActivity : Activity() {
     private val cyan = Color.rgb(50, 210, 190)
     private val yellow = Color.rgb(240, 210, 55)
     private val muted = Color.rgb(165, 190, 200)
+    private val shizukuPermissionCode = 7102
+    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
+        runOnUiThread {
+            if (requestCode == shizukuPermissionCode) {
+                Toast.makeText(this, if (grantResult == PERMISSION_GRANTED) "System-control permission granted" else "Permission not granted", Toast.LENGTH_SHORT).show()
+                render()
+            }
+        }
+    }
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun text(s: String, size: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) =
@@ -97,7 +108,13 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
+        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         render()
+    }
+
+    override fun onDestroy() {
+        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
+        super.onDestroy()
     }
 
     private fun render() {
@@ -247,6 +264,51 @@ class MainActivity : Activity() {
 
     private fun miscPage() {
         body.addView(text("Miscellaneous", 23f, Color.WHITE, true))
+        section("Authorized system-control bridge")
+        val bridgeReady = try { Shizuku.pingBinder() } catch (_: Exception) { false }
+        val hasPermission = try { bridgeReady && Shizuku.checkSelfPermission() == PERMISSION_GRANTED } catch (_: Exception) { false }
+        card("Bridge status", when {
+            !bridgeReady -> "Shizuku is not running. Install and start Shizuku first."
+            hasPermission -> "Connected and authorized. ADB-level commands are available where Quest OS permits them."
+            else -> "Shizuku is running, but Quest Control Center has not been granted permission."
+        })
+        body.addView(button("Open Shizuku") {
+            val launch = packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+            if (launch != null) startActivity(launch)
+            else startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://shizuku.rikka.app/download/")))
+        })
+        body.addView(button(if (hasPermission) "Permission granted" else "Authorize Quest Control Center") {
+            try {
+                if (!Shizuku.pingBinder()) {
+                    Toast.makeText(this, "Start Shizuku first, then return here", Toast.LENGTH_LONG).show()
+                } else if (Shizuku.checkSelfPermission() == PERMISSION_GRANTED) {
+                    Toast.makeText(this, "Already authorized", Toast.LENGTH_SHORT).show()
+                } else {
+                    Shizuku.requestPermission(shizukuPermissionCode)
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this, "Shizuku is not ready: " + (e.message ?: "unknown error"), Toast.LENGTH_LONG).show()
+            }
+        })
+        body.addView(button("Test system-control connection") {
+            runShellCommand("getprop ro.build.version.release; settings get system peak_refresh_rate; settings get system min_refresh_rate") { output ->
+                card("ADB test result", output)
+            }
+        })
+        section("System-wide refresh rate")
+        card("Important", "These options use Android system settings through the authorized bridge. Quest firmware may ignore or override them. The app reads the values back and shows the actual command result; it cannot promise every game will honor them.")
+        listOf(72, 80, 90, 120).forEach { hz ->
+            body.addView(button("Set system refresh preference to " + hz + " Hz") {
+                runShellCommand("settings put system peak_refresh_rate " + hz + "; settings put system min_refresh_rate " + hz + "; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)") { output ->
+                    card("Refresh-rate command result", output)
+                }
+            })
+        }
+        body.addView(button("Restore Android refresh preferences") {
+            runShellCommand("settings delete system peak_refresh_rate; settings delete system min_refresh_rate; echo peak=$(settings get system peak_refresh_rate); echo min=$(settings get system min_refresh_rate)") { output ->
+                card("Restore result", output)
+            }
+        })
         section("System and permissions")
         body.addView(button("Open Android settings") { openSettings() })
         body.addView(button("Open app settings / permissions") {
@@ -268,9 +330,29 @@ class MainActivity : Activity() {
             prefs.edit().clear().apply()
             Toast.makeText(this, "App preferences reset", Toast.LENGTH_SHORT).show()
         })
-        card("Not available to an ordinary app", "Reboot, shutdown, kiosk enforcement, privileged ADB shell, global performance overrides, and protected Quest settings require elevated system authorization. This app will not pretend those actions succeeded.")
+        card("Firmware limits", "The bridge uses Shizuku's ADB identity, not root. CPU/GPU clocks, FFR, Quest compositor resolution, kiosk enforcement, and some recording controls may remain blocked by Horizon OS. Unsupported commands will be reported instead of being shown as successful.")
         section("About")
         card("Quest Control Center", "Quest 3S / Quest 3 utility interface. Local settings and profiles are stored on this headset.")
+    }
+
+    private fun runShellCommand(command: String, onResult: (String) -> Unit) {
+        val ready = try { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PERMISSION_GRANTED } catch (_: Exception) { false }
+        if (!ready) {
+            Toast.makeText(this, "Start Shizuku and authorize Quest Control Center first", Toast.LENGTH_LONG).show()
+            return
+        }
+        Thread {
+            val result = try {
+                val process = Shizuku.newProcess(arrayOf("/system/bin/sh", "-c", command), null, null)
+                val stdout = process.inputStream.bufferedReader().use { it.readText() }
+                val stderr = process.errorStream.bufferedReader().use { it.readText() }
+                val exit = process.waitFor()
+                "Exit code: " + exit + "\n" + stdout + if (stderr.isNotBlank()) "\nError: " + stderr else ""
+            } catch (e: Exception) {
+                "Command failed: " + (e.message ?: e.javaClass.simpleName)
+            }
+            runOnUiThread { onResult(result.ifBlank { "Command completed with no output." }) }
+        }.start()
     }
 
     private fun openSettings() {
