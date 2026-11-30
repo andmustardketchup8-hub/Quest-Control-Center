@@ -185,6 +185,7 @@ class MainActivity : Activity() {
             body.addView(button("Delete " + name) { prefs.edit().remove(entry.key).apply(); render() })
         }
         body.addView(button("Manage installed games") { currentTab = "Tools"; render() })
+        body.addView(button("Open Voice Studio") { startActivity(Intent(this, VoiceStudioActivity::class.java)) })
         body.addView(button("Reset saved preferences") {
             prefs.edit().clear().apply()
             Toast.makeText(this, "Saved app preferences reset", Toast.LENGTH_SHORT).show(); render()
