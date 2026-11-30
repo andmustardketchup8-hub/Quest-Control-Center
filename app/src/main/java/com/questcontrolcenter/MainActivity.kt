@@ -14,9 +14,18 @@ import android.graphics.Typeface
 import android.view.Gravity
 import android.view.View
 import android.widget.*
+import android.util.Base64
+import io.github.muntashirakon.adb.AbsAdbConnectionManager
+import android.sun.security.x509.*
+import org.conscrypt.Conscrypt
+import java.io.ByteArrayInputStream
+import java.security.*
+import java.security.cert.Certificate
+import java.security.cert.CertificateFactory
+import java.security.spec.PKCS8EncodedKeySpec
+import java.util.Date
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.pm.PackageManager.PERMISSION_GRANTED
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("qcc_profiles", Context.MODE_PRIVATE) }
@@ -29,7 +38,8 @@ class MainActivity : Activity() {
     private val cyan = Color.rgb(50, 210, 190)
     private val yellow = Color.rgb(240, 210, 55)
     private val muted = Color.rgb(165, 190, 200)
-    private val shizukuPermissionCode = 7102
+    private var wirelessAdb: LocalAdb? = null
+    private var wirelessConnected = false
 
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
