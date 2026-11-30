@@ -17,7 +17,6 @@ import android.widget.*
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.pm.PackageManager.PERMISSION_GRANTED
-import rikka.shizuku.Shizuku
 
 class MainActivity : Activity() {
     private val prefs by lazy { getSharedPreferences("qcc_profiles", Context.MODE_PRIVATE) }
@@ -31,14 +30,7 @@ class MainActivity : Activity() {
     private val yellow = Color.rgb(240, 210, 55)
     private val muted = Color.rgb(165, 190, 200)
     private val shizukuPermissionCode = 7102
-    private val shizukuPermissionListener = Shizuku.OnRequestPermissionResultListener { requestCode, grantResult ->
-        runOnUiThread {
-            if (requestCode == shizukuPermissionCode) {
-                Toast.makeText(this, if (grantResult == PERMISSION_GRANTED) "System-control permission granted" else "Permission not granted", Toast.LENGTH_SHORT).show()
-                render()
-            }
-        }
-    }
+
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun text(s: String, size: Float = 15f, color: Int = Color.WHITE, bold: Boolean = false) =
@@ -108,13 +100,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = bg
         window.navigationBarColor = bg
-        Shizuku.addRequestPermissionResultListener(shizukuPermissionListener)
         render()
-    }
-
-    override fun onDestroy() {
-        Shizuku.removeRequestPermissionResultListener(shizukuPermissionListener)
-        super.onDestroy()
     }
 
     private fun render() {
